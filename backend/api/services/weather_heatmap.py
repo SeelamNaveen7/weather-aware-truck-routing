@@ -9,7 +9,7 @@ from .openmeteo import (
 )
 from .weather_risk import score_checkpoint_weather
 
-HEATMAP_GRID_SIZE = 5
+HEATMAP_GRID_SIZE = 3
 HEATMAP_HORIZON_HOURS = 48
 MIN_SPAN_DEGREES = 0.25
 CORRIDOR_OFFSET_DEGREES = 0.08
@@ -50,7 +50,7 @@ def _build_corridor_coordinates(corridor_points, max_points=25):
         return _build_grid_coordinates(lat, lat, lng, lng)
 
     # Pick 8 evenly spaced spine stations along the corridor
-    spine_count = min(8, len(corridor_points))
+    spine_count = min(3, len(corridor_points))
     if spine_count == 1:
         spine = [corridor_points[0]]
     else:

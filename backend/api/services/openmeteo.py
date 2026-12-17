@@ -35,8 +35,21 @@ def _parse_utc_timestamp(time_str):
         return dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
 
+from functools import lru_cache
+from time import time
+
 
 def _fetch_forecast_batch(coords, base_url, timeout):
+    return _cached_forecast_batch(
+        tuple(tuple(c) for c in coords),
+        base_url,
+        timeout,
+        int(time() // 600)
+    )
+
+
+@lru_cache(maxsize=128)
+def _cached_forecast_batch(coords, base_url, timeout, cache_slot):
     """Fetch Open-Meteo hourly forecasts for a batch of (lat, lng) tuples."""
     latitudes = ','.join(f'{lat:.6f}' for lat, _ in coords)
     longitudes = ','.join(f'{lng:.6f}' for _, lng in coords)
