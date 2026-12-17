@@ -59,7 +59,7 @@ def _cached_forecast_batch(coords, base_url, timeout, cache_slot):
             'longitude': longitudes,
             'hourly': ','.join(HOURLY_VARIABLES),
             'timezone': 'UTC',
-            'forecast_days': 16,
+            'forecast_days': 3,
         }
     )
     url = f'{base_url}/v1/forecast?{query}'
