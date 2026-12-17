@@ -1,5 +1,11 @@
 # Weather-Aware Truck Routing
 
+## Live Demo
+
+- **Hosted Application:** https://weather-aware-truck-routing-1vb8.onrender.com/
+- **GitHub Repository:** https://github.com/SeelamNaveen7/weather-aware-truck-routing
+
+> Note: Render free-tier hosting may take 50 seconds or more to start. Live weather data depends on Open-Meteo API availability and rate limits.
 A full-stack logistics dashboard that calculates Heavy Goods Vehicle (HGV) truck routes using **OpenRouteService**, evaluates ETA-based weather hazards along each route using **Open-Meteo**, recommends the safest route, and visualizes a **0–48 hour regional weather risk heatmap** on an interactive **React Leaflet** map.
 
 ---
@@ -176,6 +182,8 @@ npm.cmd run build
 ## Known Limitations
 
 - **Alternative Routes on Long Trips**: OpenRouteService's public API restricts `alternative_routes` on long-distance routes (typically > 100 km). When that occurs, the backend automatically falls back to returning the primary route with a `warning` banner.
-- **Forecast Horizon**: Open-Meteo provides hourly forecasts up to 16 days ahead. Departures or ETAs outside that window are marked `Weather Unavailable` (`Unknown` risk) rather than `Low Risk`.
+- **Forecast Horizon**: The application currently requests 3 days of hourly weather forecasts to reduce API usage. Forecasts outside the available window are marked as unavailable.
+- **Heatmap Grid Resolution**: The regional heatmap uses corridor-based sampling or a 3x3 fallback grid.
+- **API Rate Limits**: Weather forecasts are cached in 10-minute time buckets. If Open-Meteo returns HTTP 429, weather data is marked as unavailable rather than safe.
 - **Heatmap Grid Resolution**: The regional heatmap uses a `5 × 5` (`25`-point) grid so the entire 48-hour regional forecast can be fetched in a single Open-Meteo batch request.
 - **Windows PowerShell Note**: If PowerShell script execution is `Restricted`, use `npm.cmd` instead of `npm`.
