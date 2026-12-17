@@ -69,6 +69,8 @@ def _cached_forecast_batch(coords, base_url, timeout, cache_slot):
         with urllib.request.urlopen(request, timeout=timeout) as response:
             payload = json.loads(response.read().decode('utf-8'))
     except urllib.error.HTTPError as exc:
+        error_body = exc.read().decode('utf-8', errors='replace')
+        print(f'Open-Meteo HTTP {exc.code}: {error_body}', flush=True)
         raise OpenMeteoError(f'Open-Meteo returned HTTP {exc.code}.') from exc
     except (urllib.error.URLError, TimeoutError, socket.timeout) as exc:
         reason = getattr(exc, 'reason', exc)
