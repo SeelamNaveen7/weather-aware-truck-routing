@@ -179,5 +179,13 @@ def get_weather_heatmap(
         'points_per_hour': len(coords),
         'heatmap_status': heatmap_status,
         'heatmap_warning': heatmap_warning,
+        'weather_providers': sorted(
+            {
+                pt['forecast']['provider']
+                for frame in frames
+                for pt in frame.get('points', [])
+                if pt.get('forecast') and pt['forecast'].get('provider')
+            }
+        ),
         'frames': frames,
     }

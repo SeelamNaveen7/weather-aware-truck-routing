@@ -105,7 +105,11 @@ export default function ForecastSliderBar({
           <h3>0–48 Hour Regional Weather Heatmap</h3>
           <p className="heatmap-subtitle">
             {activeFrame
-              ? `Target time: ${formatDateTime(activeFrame.timestamp)} (+${forecastHour}h from departure) · Matched to nearest hourly Open-Meteo forecast`
+              ? `Target time: ${formatDateTime(activeFrame.timestamp)} (+${forecastHour}h from departure) · Matched to nearest hourly ${
+                  heatmapData?.weather_providers?.length
+                    ? heatmapData.weather_providers.join(' / ')
+                    : 'weather'
+                } forecast`
               : 'Slide to inspect regional weather risks over the next 48 hours.'}
           </p>
         </div>

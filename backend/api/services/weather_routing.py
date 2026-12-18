@@ -95,6 +95,14 @@ def enrich_routes_with_weather(route_data, departure_dt, cargo_load_lbs, interva
     route_data['checkpoint_interval_miles'] = interval_miles
     route_data['weather_status'] = weather_status
     route_data['weather_warning'] = weather_warning
+    route_data['weather_providers'] = sorted(
+        {
+            cp['forecast']['provider']
+            for route in routes
+            for cp in route.get('weather_checkpoints', [])
+            if cp.get('forecast') and cp['forecast'].get('provider')
+        }
+    )
     route_data['recommended_route_index'] = recommended_index
     route_data['recommendation_reason'] = recommendation_reason
     return route_data

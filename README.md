@@ -35,7 +35,8 @@ A full-stack logistics dashboard that calculates Heavy Goods Vehicle (HGV) truck
 - **Backend**: Python 3.12, Django 6.1, Django REST Framework, `django-cors-headers`, `python-dotenv`
 - **External APIs**:
   - [OpenRouteService / HeiGIT](https://openrouteservice.org/) (`api.heigit.org/openrouteservice` & `api.heigit.org/pelias/v1`)
-  - [Open-Meteo](https://open-meteo.com/) (`api.open-meteo.com/v1/forecast`, no API key required)
+  - [Open-Meteo](https://open-meteo.com/) (`api.open-meteo.com/v1/forecast`, primary weather provider, no API key required)
+  - [MET Norway Locationforecast 2.0](https://api.met.no/weatherapi/locationforecast/2.0/documentation) (`api.met.no`, automatic keyless fallback when Open-Meteo is rate-limited, requires `User-Agent` attribution)
 
 ---
 
@@ -46,7 +47,8 @@ weather-aware-truck-routing/
 ├── backend/
 │   ├── api/
 │   │   ├── services/
-│   │   │   ├── openmeteo.py          # Batched Open-Meteo hourly forecast client
+│   │   │   ├── metnorway.py          # Keyless MET Norway fallback client & normalizer
+│   │   │   ├── openmeteo.py          # Per-cell cached Open-Meteo client & 429 fallback
 │   │   │   ├── openrouteservice.py   # HeiGIT ORS geocoding & HGV directions client
 │   │   │   ├── route_sampling.py     # Haversine checkpoint sampling & ETA calculator
 │   │   │   ├── weather_heatmap.py    # Corridor-aligned 0-48h weather risk grid builder

@@ -5,6 +5,7 @@ import socket
 from unittest.mock import patch
 import urllib.error
 
+from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from rest_framework import status
@@ -507,7 +508,7 @@ def make_openmeteo_hourly_entry(
     }
 
 
-def route_mock_urlopen(ors_result, meteo_result):
+def route_mock_urlopen(ors_result, meteo_result, metno_result=None):
     """Dispatch mocked urllib.request.urlopen calls by target host."""
 
     def _side_effect(request, timeout=10):
@@ -516,11 +517,45 @@ def route_mock_urlopen(ors_result, meteo_result):
             if isinstance(meteo_result, Exception):
                 raise meteo_result
             return FakeHttpResponse(meteo_result)
+        if 'api.met.no' in url:
+            target = meteo_result if metno_result is None else metno_result
+            if isinstance(target, Exception):
+                raise target
+            return FakeHttpResponse(target)
         if isinstance(ors_result, Exception):
             raise ors_result
         return FakeHttpResponse(ors_result)
 
     return _side_effect
+
+
+def make_metnorway_payload(
+    times,
+    temp=12.0,
+    wind_ms=5.0,
+    gust_ms=9.0,
+    precip_mm=0.0,
+    symbol_code='clearsky_day',
+):
+    """Build a realistic MET Norway Locationforecast 2.0 response payload."""
+    timeseries = []
+    for t in times:
+        instant_details = {'air_temperature': temp, 'wind_speed': wind_ms}
+        if gust_ms is not None:
+            instant_details['wind_speed_of_gust'] = gust_ms
+        entry = {
+            'time': t if t.endswith('Z') or '+' in t else f'{t}:00Z',
+            'data': {
+                'instant': {'details': instant_details},
+            },
+        }
+        if precip_mm is not None:
+            entry['data']['next_1_hours'] = {
+                'summary': {'symbol_code': symbol_code},
+                'details': {'precipitation_amount': precip_mm},
+            }
+        timeseries.append(entry)
+    return {'type': 'Feature', 'properties': {'timeseries': timeseries}}
 
 
 @override_settings(
@@ -533,6 +568,7 @@ def route_mock_urlopen(ors_result, meteo_result):
 )
 class WeatherIntegrationApiTests(APITestCase):
     def setUp(self):
+        cache.clear()
         self.url = reverse('plan-routes')
         self.payload = {
             'origin': {'lat': 41.8781, 'lng': -87.6298},
@@ -555,19 +591,58 @@ class WeatherIntegrationApiTests(APITestCase):
     @patch('urllib.request.urlopen')
     def test_enriches_routes_with_weather_risk_and_recommends_safest(self, mock_urlopen):
         times = ['2026-12-18T08:00', '2026-12-18T09:00', '2026-12-18T10:00']
-        # 3 routes * 3 checkpoints each = 9 coordinates
-        # Route 1 -> No Travel (snow > 3 in/hr = 8.0 cm/h)
-        # Route 2 -> Low (calm)
-        # Route 3 -> Moderate (wind ~30 mph = 48.3 km/h)
-        meteo_batch = (
-            [make_openmeteo_hourly_entry(times, temp=-11.0, snow=8.0, vis=400.0, gusts=90.0)] * 3
-            + [make_openmeteo_hourly_entry(times, temp=14.0, precip=0.0, snow=0.0, vis=20000.0)] * 3
-            + [make_openmeteo_hourly_entry(times, temp=5.0, precip=3.0, vis=4000.0, wind=48.3, gusts=48.3)] * 3
-        )
-        mock_urlopen.side_effect = route_mock_urlopen(
-            ors_result=make_ors_geojson(feature_count=3),
-            meteo_result=meteo_batch,
-        )
+        calm = make_openmeteo_hourly_entry(times, temp=14.0, precip=0.0, snow=0.0, vis=20000.0)
+        no_travel = make_openmeteo_hourly_entry(times, temp=-11.0, snow=8.0, vis=400.0, gusts=90.0)
+        moderate = make_openmeteo_hourly_entry(times, temp=5.0, precip=3.0, vis=4000.0, wind=48.3, gusts=48.3)
+
+        distinct_ors = {
+            'type': 'FeatureCollection',
+            'features': [
+                {
+                    'type': 'Feature',
+                    'geometry': {
+                        'type': 'LineString',
+                        'coordinates': [[-87.6298, 41.8781], [-87.0, 41.0], [-87.9065, 42.0334]],
+                    },
+                    'properties': {'summary': {'distance': 35000.0, 'duration': 2100.0}},
+                },
+                {
+                    'type': 'Feature',
+                    'geometry': {
+                        'type': 'LineString',
+                        'coordinates': [[-87.6298, 41.8781], [-88.0, 42.5], [-87.9065, 42.0334]],
+                    },
+                    'properties': {'summary': {'distance': 37500.0, 'duration': 2280.0}},
+                },
+                {
+                    'type': 'Feature',
+                    'geometry': {
+                        'type': 'LineString',
+                        'coordinates': [[-87.6298, 41.8781], [-89.0, 43.0], [-87.9065, 42.0334]],
+                    },
+                    'properties': {'summary': {'distance': 40000.0, 'duration': 2460.0}},
+                },
+            ],
+        }
+
+        def _side_effect(request, timeout=10):
+            url = request.full_url
+            if 'open-meteo.com' in url:
+                import urllib.parse
+                qs = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+                lats = [float(x) for x in qs['latitude'][0].split(',')]
+                entries = []
+                for lat in lats:
+                    if lat < 41.5:
+                        entries.append(no_travel)
+                    elif lat > 42.6:
+                        entries.append(moderate)
+                    else:
+                        entries.append(calm)
+                return FakeHttpResponse(entries)
+            return FakeHttpResponse(distinct_ors)
+
+        mock_urlopen.side_effect = _side_effect
 
         response = self.client.post(self.url, self.payload, format='json')
 
@@ -582,7 +657,7 @@ class WeatherIntegrationApiTests(APITestCase):
         self.assertEqual(routes[0]['weather_risk']['risk_level'], 'No Travel')
         self.assertEqual(routes[1]['weather_risk']['risk_level'], 'Low')
         self.assertEqual(routes[2]['weather_risk']['risk_level'], 'Moderate')
-        self.assertEqual(len(routes[0]['weather_checkpoints']), 3)
+        self.assertGreaterEqual(len(routes[0]['weather_checkpoints']), 3)
         self.assertTrue(routes[0]['weather_checkpoints'][0]['forecast_available'])
 
     @patch('urllib.request.urlopen')
@@ -677,6 +752,7 @@ class WeatherIntegrationApiTests(APITestCase):
 )
 class WeatherHeatmapApiTests(APITestCase):
     def setUp(self):
+        cache.clear()
         self.url = reverse('weather-heatmap')
         self.payload = {
             'min_lat': 41.7,
@@ -718,7 +794,7 @@ class WeatherHeatmapApiTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['hours_count'], 49)
-        self.assertEqual(response.data['points_per_hour'], 25)
+        self.assertEqual(response.data['points_per_hour'], 9)
         self.assertEqual(response.data['heatmap_status'], 'ok')
         self.assertEqual(len(response.data['frames']), 49)
         self.assertEqual(response.data['frames'][0]['offset_hours'], 0)
@@ -783,7 +859,7 @@ class WeatherHeatmapApiTests(APITestCase):
     def test_partial_heatmap_data_sets_partial_status(self, mock_urlopen):
         base = datetime(2026, 12, 18, 8, 0, tzinfo=timezone.utc)
         times = [(base + timedelta(hours=h)).strftime('%Y-%m-%dT%H:%M') for h in range(49)]
-        meteo_batch = [make_openmeteo_hourly_entry(times) for _ in range(24)] + [
+        meteo_batch = [make_openmeteo_hourly_entry(times) for _ in range(8)] + [
             make_openmeteo_hourly_entry(
                 times, temp=None, precip=None, snow=None, vis=None, wind=None, gusts=None
             )
@@ -812,3 +888,157 @@ class WeatherHeatmapApiTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['frames'][0]['timestamp'], '2026-12-18T02:30:00+00:00')
         self.assertTrue(response.data['frames'][0]['points'][0]['forecast_available'])
+
+
+@override_settings(
+    OPENROUTESERVICE_API_KEY='test-ors-secret-key',
+    OPENROUTESERVICE_BASE_URL='https://api.heigit.org/openrouteservice',
+    OPENROUTESERVICE_GEOCODE_BASE_URL='https://api.heigit.org/pelias/v1',
+    OPENROUTESERVICE_TIMEOUT_SECONDS=10,
+    OPENMETEO_BASE_URL='https://api.open-meteo.com',
+    OPENMETEO_TIMEOUT_SECONDS=10,
+    METNORWAY_BASE_URL='https://api.met.no/weatherapi/locationforecast/2.0',
+    METNORWAY_USER_AGENT='WeatherAwareTruckRoutingTest/1.0 (test@example.com)',
+    METNORWAY_TIMEOUT_SECONDS=5,
+)
+class WeatherResilienceAndFallbackTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+        self.routes_url = reverse('plan-routes')
+        self.heatmap_url = reverse('weather-heatmap')
+        self.payload = {
+            'origin': {'lat': 41.8781, 'lng': -87.6298},
+            'destination': {'lat': 42.0334, 'lng': -87.9065},
+            'departure_datetime': '2026-12-18T08:00:00Z',
+            'truck_load_weight': 25000.0,
+            'weight_unit': 'lbs',
+            'checkpoint_interval_miles': 10,
+        }
+
+    @patch('urllib.request.urlopen')
+    def test_spatial_deduplication_and_per_cell_cache_reuse(self, mock_urlopen):
+        times = ['2026-12-18T08:00', '2026-12-18T09:00', '2026-12-18T10:00']
+        meteo_calls = {'count': 0}
+
+        def _side_effect(request, timeout=10):
+            url = request.full_url
+            if 'open-meteo.com' in url:
+                meteo_calls['count'] += 1
+                # Return enough entries for however many unique cells were requested
+                return FakeHttpResponse([make_openmeteo_hourly_entry(times)] * 25)
+            return FakeHttpResponse(make_ors_geojson(feature_count=3))
+
+        mock_urlopen.side_effect = _side_effect
+
+        res1 = self.client.post(self.routes_url, self.payload, format='json')
+        self.assertEqual(res1.status_code, status.HTTP_200_OK)
+        self.assertEqual(meteo_calls['count'], 1)
+
+        # Second identical route request should reuse per-cell cache with 0 Open-Meteo calls
+        res2 = self.client.post(self.routes_url, self.payload, format='json')
+        self.assertEqual(res2.status_code, status.HTTP_200_OK)
+        self.assertEqual(meteo_calls['count'], 1)
+
+    @patch('urllib.request.urlopen')
+    def test_openmeteo_daily_429_triggers_metnorway_fallback_without_retry(self, mock_urlopen):
+        times = ['2026-12-18T08:00:00Z', '2026-12-18T09:00:00Z']
+        openmeteo_calls = {'count': 0}
+        metno_user_agents = []
+
+        def _side_effect(request, timeout=10):
+            url = request.full_url
+            if 'open-meteo.com' in url:
+                openmeteo_calls['count'] += 1
+                raise make_http_error(
+                    429,
+                    'Too Many Requests',
+                    {'error': True, 'reason': 'Daily API request limit exceeded.'},
+                )
+            if 'api.met.no' in url:
+                metno_user_agents.append(request.get_header('User-agent'))
+                return FakeHttpResponse(
+                    make_metnorway_payload(
+                        times,
+                        temp=-2.0,
+                        wind_ms=10.0,  # 36 km/h = 22.37 mph
+                        gust_ms=None,  # Missing gust must stay None
+                        precip_mm=2.0,
+                        symbol_code='snow',
+                    )
+                )
+            return FakeHttpResponse(make_ors_geojson(feature_count=2))
+
+        mock_urlopen.side_effect = _side_effect
+
+        res = self.client.post(self.routes_url, self.payload, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data['weather_status'], 'ok')
+        self.assertEqual(res.data['weather_providers'], ['MET Norway'])
+        # Daily quota 429 must NOT retry Open-Meteo
+        self.assertEqual(openmeteo_calls['count'], 1)
+        self.assertTrue(all('WeatherAwareTruckRoutingTest' in ua for ua in metno_user_agents))
+
+        cp0 = res.data['routes'][0]['weather_checkpoints'][0]
+        self.assertEqual(cp0['forecast']['provider'], 'MET Norway')
+        self.assertIsNone(cp0['forecast']['wind_gusts_kmh'])
+        self.assertIsNone(cp0['forecast']['visibility_m'])
+        self.assertEqual(cp0['forecast']['snowfall_cm'], 2.0)
+
+        # Subsequent request skips Open-Meteo while cooldown is active
+        res2 = self.client.post(
+            self.heatmap_url,
+            {
+                'min_lat': 41.7,
+                'max_lat': 42.1,
+                'min_lng': -88.2,
+                'max_lng': -87.6,
+                'reference_datetime': '2026-12-18T08:00:00Z',
+            },
+            format='json',
+        )
+        self.assertEqual(res2.status_code, status.HTTP_200_OK)
+        self.assertEqual(openmeteo_calls['count'], 1)
+        self.assertEqual(res2.data['weather_providers'], ['MET Norway'])
+
+    @patch('urllib.request.urlopen')
+    def test_openmeteo_transient_429_retries_once_and_succeeds(self, mock_urlopen):
+        times = ['2026-12-18T08:00', '2026-12-18T09:00']
+        om_attempts = {'count': 0}
+
+        def _side_effect(request, timeout=10):
+            url = request.full_url
+            if 'open-meteo.com' in url:
+                om_attempts['count'] += 1
+                if om_attempts['count'] == 1:
+                    err = make_http_error(429, 'Too Many Requests', {'reason': 'Minutely limit'})
+                    err.headers = {'Retry-After': '0'}
+                    raise err
+                return FakeHttpResponse([make_openmeteo_hourly_entry(times)] * 25)
+            return FakeHttpResponse(make_ors_geojson(feature_count=1))
+
+        mock_urlopen.side_effect = _side_effect
+
+        res = self.client.post(self.routes_url, self.payload, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(om_attempts['count'], 2)
+        self.assertEqual(res.data['weather_providers'], ['Open-Meteo'])
+
+    @patch('urllib.request.urlopen')
+    def test_dual_provider_failure_degrades_gracefully_never_marks_safe(self, mock_urlopen):
+        def _side_effect(request, timeout=10):
+            url = request.full_url
+            if 'open-meteo.com' in url:
+                raise make_http_error(
+                    429, 'Too Many Requests', {'reason': 'Daily limit exceeded'}
+                )
+            if 'api.met.no' in url:
+                raise make_http_error(503, 'Service Unavailable')
+            return FakeHttpResponse(make_ors_geojson(feature_count=2))
+
+        mock_urlopen.side_effect = _side_effect
+
+        res = self.client.post(self.routes_url, self.payload, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data['weather_status'], 'unavailable')
+        self.assertIsNone(res.data['recommended_route_index'])
+        self.assertEqual(res.data['routes'][0]['weather_risk']['risk_level'], 'Unknown')

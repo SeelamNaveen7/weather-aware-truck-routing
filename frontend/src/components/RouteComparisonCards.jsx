@@ -184,9 +184,12 @@ export default function RouteComparisonCards({
       </div>
 
       <p className="risk-disclaimer">
-        Note: Weather risk scores are forecast-based estimates and do not
-        guarantee road safety. Always verify live road conditions, bridge
-        weight limits, and local weather advisories.
+        Note: Weather risk scores are forecast-based estimates
+        {routeData.weather_providers?.length
+          ? ` (Data: ${routeData.weather_providers.join(' & ')})`
+          : ''}
+        {' '}and do not guarantee road safety. Always verify live road conditions,
+        bridge weight limits, and local weather advisories.
       </p>
     </section>
   )

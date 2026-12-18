@@ -186,3 +186,26 @@ OPENMETEO_BASE_URL = os.getenv(
     'https://api.open-meteo.com',
 ).rstrip('/')
 OPENMETEO_TIMEOUT_SECONDS = int(os.getenv('OPENMETEO_TIMEOUT_SECONDS', '10'))
+
+# MET Norway Locationforecast 2.0 fallback (free, keyless; requires User-Agent)
+METNORWAY_BASE_URL = os.getenv(
+    'METNORWAY_BASE_URL',
+    'https://api.met.no/weatherapi/locationforecast/2.0',
+).rstrip('/')
+METNORWAY_USER_AGENT = os.getenv(
+    'METNORWAY_USER_AGENT',
+    'WeatherAwareTruckRouting/1.0 (https://github.com/SeelamNaveen7/weather-aware-truck-routing)',
+)
+METNORWAY_TIMEOUT_SECONDS = int(os.getenv('METNORWAY_TIMEOUT_SECONDS', '8'))
+METNORWAY_MAX_WORKERS = int(os.getenv('METNORWAY_MAX_WORKERS', '4'))
+
+# Shared weather cell caching (reduces upstream requests across routes & heatmap)
+WEATHER_CACHE_TTL_SECONDS = int(os.getenv('WEATHER_CACHE_TTL_SECONDS', '1800'))
+WEATHER_OPENMETEO_COOLDOWN_SECONDS = int(os.getenv('WEATHER_OPENMETEO_COOLDOWN_SECONDS', '300'))
+
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+        'LOCATION': 'weather-aware-truck-routing-cache',
+    }
+}
